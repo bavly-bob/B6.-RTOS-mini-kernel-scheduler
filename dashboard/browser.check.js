@@ -89,7 +89,9 @@ async function main() {
   };
   const goTo = (t) => js(`(() => { const s = document.getElementById("slider"); s.value = ${t}; s.dispatchEvent(new Event("input")); })()`);
   const pickJob = (id) => js(`(() => { const s = document.getElementById("jobSelect"); s.value = ${id}; s.dispatchEvent(new Event("change")); })()`);
-  const pickRun = (i) => js(`(() => { const s = document.getElementById("runSelect"); s.value = ${i}; s.dispatchEvent(new Event("change")); })()`);
+  const pickScenario = (key) => js(`(() => { const s = document.getElementById("scenarioSelect"); s.value = "${key}"; s.dispatchEvent(new Event("change")); })()`);
+  const activeIn = (nav) => js(`document.querySelector("#${nav} [aria-pressed=true]")?.dataset.value ?? null`);
+  const misses = () => js("document.querySelectorAll('#gantt .miss').length");
   const shot = async (name) => {
     if (!shots) return;
     fs.mkdirSync(shots, { recursive: true });
@@ -98,8 +100,7 @@ async function main() {
       clip: { x: 0, y: 0, width: cssContentSize.width, height: cssContentSize.height, scale: 1 } });
     fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, "base64"));
   };
-  const inspector = async (label) => js("[...document.querySelectorAll('#inspector > div')].find((d) => d.children[0].textContent === " + JSON.stringify(label) + ")?.children[1].textContent ?? null");
-  const expect = async (label, value) => assert.strictEqual(await inspector(label), value, "inspector " + label);
+  const taskRows = () => js("[...document.querySelectorAll('#taskTable tbody tr')].map((r) => [...r.cells].map((c) => c.textContent).join(' ')).join(' | ')");
   const state = async (value) => assert.strictEqual(await text("jobState"), value);
   const noOverflow = async () => assert(await js("document.documentElement.scrollWidth <= innerWidth"), "page must fit viewport");
   const cursorX = () => js("Number(document.querySelector('#gantt .cursor').getAttribute('x1'))");
@@ -109,6 +110,26 @@ async function main() {
   assert.strictEqual(await js("document.getElementById('view').hidden"), true);
   for (const name of ["Moataz", "Youssef Gohar", "Marc", "Sarofem", "Bavly"])
     assert((await text("welcome")).includes(name));
+  // Every recorded engine scenario is built in and listed, with no import needed.
+  assert.strictEqual(await js("document.querySelectorAll('#scenarioList .scenario-card').length"), 7);
+  assert.strictEqual(await text("errors"), "");
+  assert.strictEqual(await js("[...document.querySelectorAll('#scenarioList strong')].map((n) => n.textContent).join('|')"),
+    "Sharing the CPU|Sleeping & waking|Suspending & resuming|Producer & consumer|Priority inversion|RM & EDF scheduling|When demand exceeds capacity");
+  // Importing is a locked paid-plan feature: it explains the plan instead of opening a file picker.
+  assert.match(await text("welcome"), /Supervised by\s+Dr\. Ashraf Abdelraouf/i);
+  assert(await js("document.querySelector('.hero-logo').complete && document.querySelector('.hero-logo').naturalWidth > 0"), "AUC logo loads");
+  await click("importStart");
+  assert.strictEqual(await js("document.getElementById('proDialog').open"), true);
+  assert.match(await text("proDialog"), /B6 Professional[\s\S]*Custom scenarios and workloads[\s\S]*Automated regression testing/);
+  await shot("pro-dialog");
+  await js("document.querySelector('#proDialog form button').click()");
+  assert.strictEqual(await js("document.getElementById('proDialog').open"), false);
+  await js("document.querySelector('#scenarioList [data-scenario=rm_edf_compare]').click()");
+  assert.strictEqual(await js("document.getElementById('welcome').hidden"), true);
+  assert.match(await text("runTitle"), /RM & EDF scheduling/);
+  assert.strictEqual(await activeIn("policyNav"), "fixed_priority");
+  assert.strictEqual(await activeIn("timerNav"), "heap");
+  await click("home");
   await noOverflow();
   await shot("welcome-desktop");
 
@@ -141,8 +162,10 @@ async function main() {
   assert.strictEqual(await text("errors"), "");
   assert.strictEqual(await js("document.getElementById('fixtureBanner').hidden"), true);
   assert.strictEqual(await js("document.getElementById('welcome').hidden"), true);
-  assert.match(await text("runMeta"), /Fixed priority/);
+  assert.strictEqual(await activeIn("policyNav"), "fixed_priority");
+  assert.strictEqual(await activeIn("inheritanceNav"), "false");
   assert.match(await text("runTitle"), /Priority inversion/);
+  assert.strictEqual(await taskRows(), "L once 4 20 1 | H once 1 5 3 | M once 4 20 2");
   assert.match(await text("runDescription"), /M delays/);
   assert.strictEqual(await js("document.querySelectorAll('#states,#tasks,#jobs,#overall,#perTask,#events,#keyEvents').length"), 0);
 
@@ -152,11 +175,8 @@ async function main() {
   assert.strictEqual(await text("priorityValue"), "—");
   await goTo(4);
   await state("BLOCKED");
-  await expect("Waiting for", "mutex 0, owned by L · job 1");
-  await expect("Deadline missed", "no, not by this tick");
   assert.match(await text("resources"), /mutex 0\s+owner L · job 1\s+Waiting: H · job 2/);
   await goTo(6);
-  await expect("Deadline missed", "yes");
   assert.match(await text("tickStory"), /misses its deadline/);
 
   await click("next");
@@ -205,12 +225,11 @@ async function main() {
 
   // Suspension and EDF keep their exact recorded state and display the correct urgency.
   await importFiles([runPath("suspend_resume-fixed_priority-heap"), runPath("rm_edf_compare-edf-heap")]);
-  assert.match(await text("runMeta"), /EDF/);
+  assert.strictEqual(await activeIn("policyNav"), "edf");
   await goTo(8); await pickJob(4); await state("READY");
   assert.strictEqual(await text("priorityLabel"), "ABSOLUTE DEADLINE");
-  const count = await js("document.getElementById('runSelect').options.length");
-  await pickRun(count - 2); await goTo(5); await pickJob(1);
-  await state("SUSPENDED"); await expect("Waiting for", "nothing");
+  await pickScenario("suspend_resume|engine_run"); await goTo(5); await pickJob(1);
+  await state("SUSPENDED");
   await goTo(6);
   assert.strictEqual(await text("running"), "Idle");
 
@@ -235,6 +254,41 @@ async function main() {
   await state("BLOCKED");
   await goTo(9); await state("COMPLETED");
 
+  // Policy navigation shows the same scenario's recorded run under another policy, keeping the tick.
+  const policyButton = (p) => js(`(() => { const b = document.querySelector('#policyNav [data-value="${p}"]');
+    return (b.disabled ? "off|" : b.getAttribute("aria-pressed") === "true" ? "active|" : "on|") + b.textContent + (b.disabled ? "|" + b.title : ""); })()`);
+  const pickPolicy = (p) => js(`document.querySelector('#policyNav [data-value="${p}"]').click()`);
+  assert.strictEqual(await policyButton("edf"), "off|EDF|RM and EDF need a scenario without mutexes or semaphores");
+  assert.strictEqual(await policyButton("fixed_priority"), "active|Fixed priority");
+  assert.strictEqual(await js("document.getElementById('inheritanceRow').hidden"), false);
+  await js("document.querySelector('#inheritanceNav [data-value=\"true\"]').click()");
+  assert.strictEqual(await activeIn("inheritanceNav"), "true");
+  assert.strictEqual(await misses(), 0);
+  await pickScenario("rm_edf_compare|engine_run");
+  assert.strictEqual(await policyButton("fixed_priority"), "active|Fixed priority");
+  assert.strictEqual(await policyButton("rate_monotonic"), "on|RM");
+  assert.strictEqual(await js("document.getElementById('inheritanceRow').hidden"), true);
+  await goTo(7);
+  assert.strictEqual(await misses(), 1);
+  await pickPolicy("edf");
+  assert.strictEqual(await policyButton("edf"), "active|EDF");
+  assert.strictEqual(await text("tickLabel"), "tick 7 of 8");
+  assert.strictEqual(await misses(), 0);
+  assert.match(await text("outcome"), /Deadline misses\s+0/i);
+  assert.strictEqual(await text("priorityLabel"), "ABSOLUTE DEADLINE");
+  assert.strictEqual(await taskRows(), "A 5 2 5 — | B 7 4 7 —");
+  await js("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }))");
+  assert.strictEqual(await activeIn("policyNav"), "rate_monotonic");
+  assert.strictEqual(await misses(), 1);
+  assert.strictEqual(await taskRows(), "A 5 2 5 31 | B 7 4 7 30");
+  assert.match(await text("outcome"), /Deadline misses\s+1/i);
+  await js("document.querySelector('#timerNav [data-value=sorted_list]').click()");
+  assert.strictEqual(await activeIn("timerNav"), "sorted_list");
+  assert.strictEqual(await activeIn("policyNav"), "rate_monotonic");
+  await noOverflow(); await shot("policy-nav-rm");
+  await js("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))");
+  assert.strictEqual(await text("tickLabel"), "tick 6 of 8");
+
   // Missing metrics and invalid recordings retain their exported warnings.
   await importFiles([broken("no_metrics.json", (r) => {
     r.metrics = { overall: {}, perTask: [] };
@@ -251,7 +305,7 @@ async function main() {
     r.run.label = r.tasks[0].name = '<img src=x onerror="window.__hacked=1"><script>window.__hacked=1</script>';
   })]);
   assert((await text("runTitle")).includes("<img src=x"));
-  assert.strictEqual(await js("document.querySelectorAll('main img, main script').length"), 0);
+  assert.strictEqual(await js("document.querySelectorAll('main img:not(.hero-logo), main script').length"), 0);
   assert.strictEqual(await js("window.__hacked ?? null"), null);
 
   await importFiles([path.join(__dirname, "fixtures", "inversion_on.design.json")]);
@@ -280,8 +334,9 @@ async function main() {
   assert.strictEqual(await text("jobState"), "No jobs in this run");
 
   // Preserve settings and test actual engine examples, including both timer backends.
-  await pickRun(0);
-  assert.match(await text("runMeta"), /Fixed priority\s+Timer\s+Min-heap\s+Inheritance\s+OFF/i);
+  await pickScenario("rr_preemption|engine_run");
+  assert.strictEqual(await activeIn("policyNav"), "fixed_priority");
+  assert.strictEqual(await activeIn("timerNav"), "heap");
   for (const [name, t, job] of [["rr_preemption-fixed_priority-heap", 2, 3], ["sleep_order-fixed_priority-heap", 115, 1],
     ["suspend_resume-fixed_priority-heap", 5, 1], ["semaphore_signal-fixed_priority-heap", 1, 1],
     ["priority_inversion-fixed_priority-heap", 6, 2], ["rm_edf_compare-fixed_priority-heap", 7, 2],
@@ -308,7 +363,7 @@ async function main() {
   assert.strictEqual(await cursorX(), reducedX, "reduced motion keeps cursor on whole ticks");
   await click("play"); await click("home");
   await noOverflow(); await shot("welcome-mobile");
-  assert.strictEqual(await js("getComputedStyle(document.querySelector('.orbit')).animationName"), "none");
+  assert.strictEqual(await js("getComputedStyle(document.querySelector('.scenario-picker')).animationName"), "none");
 
 
   assert.deepStrictEqual(problems, [], "page errors");

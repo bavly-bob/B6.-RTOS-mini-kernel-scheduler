@@ -11,47 +11,58 @@
   <input id="file" type="file" accept=".json,application/json" multiple hidden>
   <header class="topbar">
     <button id="home" class="brand" aria-label="B6 welcome screen"><span class="brand-mark">B6</span><span>RTOS <span class="muted">/ mini-kernel</span></span></button>
+    <img class="auc-logo" src="assets/auc-logo.svg" alt="The American University in Cairo">
     <span class="top-note">ONE CPU. EVERY DECISION VISIBLE.</span>
     <div id="runTools" class="run-tools" hidden>
-      <label class="sr-only" for="runSelect">Imported run</label>
-      <select id="runSelect" disabled><option>No run imported</option></select>
-      <button id="importMore" class="subtle">Import runs</button>
+      <label class="tool-label" for="scenarioSelect">Scenario</label>
+      <select id="scenarioSelect"></select>
+      <button id="importMore" class="subtle locked" aria-haspopup="dialog"><svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Import runs<span class="pro">PRO</span></button>
     </div>
   </header>
   <div id="errors" role="alert"></div>
   <main id="welcome" class="welcome">
     <div class="hero-grid" aria-hidden="true"></div>
     <div class="hero-copy">
+      <img class="hero-logo" src="assets/auc-logo.svg" alt="The American University in Cairo">
       <p class="eyebrow">B6 / RTOS SCHEDULER</p>
       <h1>Every tick.<br><span>A decision.</span></h1>
       <p class="hero-description">One processor. Competing tasks.<br>See how our mini-kernel decides what runs next.</p>
-      <button id="importStart" class="primary hero-button">Choose / import runs <span class="button-icon" aria-hidden="true">+</span></button>
-      <p class="import-hint">Select one or more JSON files from the project's <strong>runs</strong> folder.</p>
-      <button id="returnToRun" class="text-button" hidden>Return to imported run</button>
+      <p class="hero-steps"><span>1</span>Pick a scenario <span>2</span>Pick a policy <span>3</span>Play it tick by tick</p>
+      <p class="supervisor"><span class="eyebrow">Supervised by</span> <strong>Dr. Ashraf Abdelraouf</strong></p>
+      <button id="returnToRun" class="text-button" hidden>Return to the open scenario</button>
     </div>
-    <div class="hero-art" aria-hidden="true">
-      <svg viewBox="0 0 600 470" class="network-art">
-        <defs><pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#293942"/></pattern></defs>
-        <rect width="600" height="470" fill="url(#dots)"/>
-        <circle class="orbit" cx="300" cy="205" r="154"/>
-        <circle class="orbit inner-orbit" cx="300" cy="205" r="123"/>
-        <path class="network-link" d="M97 125H167V205H243 M357 205H425V125H502 M300 262V330 M97 125V330H503V125"/>
-        <path class="flow" d="M97 125H167V205H243 M357 205H425V125H502 M300 262V330"/>
-        <g class="node"><rect x="30" y="95" width="135" height="60" rx="8"/><text x="97" y="121">READY QUEUE</text><text x="97" y="142" class="node-sub">who runs next?</text></g>
-        <g class="node"><rect x="435" y="95" width="135" height="60" rx="8"/><text x="502" y="121">TIMERS</text><text x="502" y="142" class="node-sub">when to wake?</text></g>
-        <g class="cpu-node"><rect x="243" y="148" width="114" height="114" rx="15"/><rect x="254" y="159" width="92" height="92" rx="8"/><text x="300" y="206">CPU</text><text x="300" y="231">ONE CORE</text></g>
-        <g class="node"><rect x="227" y="304" width="146" height="54" rx="8"/><text x="300" y="327">RESOURCES</text><text x="300" y="346" class="node-sub">mutex / semaphore</text></g>
-        <g class="mini-timeline"><text x="31" y="402">THE SCHEDULE</text><rect x="30" y="417" width="120" height="18" rx="3"/><rect x="156" y="417" width="72" height="18" rx="3"/><rect x="234" y="417" width="180" height="18" rx="3"/><rect x="420" y="417" width="150" height="18" rx="3"/><line class="hero-playhead" x1="30" x2="30" y1="409" y2="446"/></g>
-      </svg>
-      <div class="art-caption"><span>PRIORITY</span><span>TIME</span><span>SYNCHRONIZATION</span></div>
-    </div>
+    <section class="scenario-picker" aria-labelledby="pickerTitle">
+      <div class="picker-head"><h2 id="pickerTitle" class="eyebrow">Choose a scenario</h2><span id="pickerCount" class="muted"></span></div>
+      <ol id="scenarioList" class="scenario-list"></ol>
+      <p class="picker-foot">Built in: real runs recorded by the C++ engine.</p>
+      <button id="importStart" class="pro-card" aria-haspopup="dialog"><svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="pro-text"><strong>Import your own runs</strong><span>Load any b6_sim run file · part of B6 Professional</span></span><span class="pro">PRO</span></button>
+    </section>
     <footer class="team-strip"><span class="eyebrow">BUILT BY TEAM B6</span><ul><li>Moataz</li><li>Youssef Gohar</li><li>Marc</li><li>Sarofem</li><li>Bavly</li></ul><p>C++ engine · Recorded run playback</p></footer>
   </main>
+  <dialog id="proDialog" class="pro-dialog" aria-labelledby="proTitle">
+    <p class="plan-tag"><span class="pro">PAID</span> Planned · coming in a future release</p>
+    <h2 id="proTitle">B6 Professional</h2>
+    <p>Importing your own run files is part of B6 Professional. Everything in the free edition, plus:</p>
+    <ul class="plan-list">
+      <li>Custom scenarios and workloads.</li>
+      <li>Advanced comparisons.</li>
+      <li>Exportable reports.</li>
+      <li>Team collaboration.</li>
+      <li>Automated regression testing.</li>
+    </ul>
+    <p class="muted">The free edition includes all 7 built-in scenarios with every recorded policy.</p>
+    <form method="dialog"><button class="primary" autofocus>Got it</button></form>
+  </dialog>
   <main id="view" hidden>
     <header class="scenario-header">
       <div><p class="eyebrow">EXPLORE THE SCHEDULE</p><h1 id="runTitle" tabindex="-1"></h1><p id="runDescription" class="scenario-description"></p></div>
-      <dl id="runMeta" class="run-meta"></dl>
+      <div class="run-controls">
+        <div class="control-row" role="group" aria-labelledby="policyLabel"><span id="policyLabel" class="tool-label">Policy</span><div id="policyNav" class="seg-nav policy-nav"></div></div>
+        <div class="control-row" id="inheritanceRow" role="group" aria-labelledby="inheritanceLabel"><span id="inheritanceLabel" class="tool-label">Priority inheritance</span><div id="inheritanceNav" class="seg-nav"></div></div>
+        <div class="control-row" id="timerRow" role="group" aria-labelledby="timerLabel"><span id="timerLabel" class="tool-label">Timer backend</span><div id="timerNav" class="seg-nav"></div></div>
+      </div>
     </header>
+    <dl id="outcome" class="outcome" aria-label="Result of this run"></dl>
     <div id="fixtureBanner" class="fixture" hidden>SAMPLE DATA · Hand-written design fixture, not an engine run.</div>
     <div id="runNotes" role="status" hidden></div>
     <div class="workspace">
@@ -79,11 +90,19 @@
         <label class="sr-only" for="jobSelect">Job to inspect</label><select id="jobSelect"></select>
         <div id="jobState" class="state-badge"></div>
         <div id="priorityCard" class="priority-card"><span id="priorityLabel">EFFECTIVE PRIORITY</span><strong id="priorityValue">—</strong><p id="priorityNote"></p></div>
-        <dl id="inspector" class="inspector"></dl>
+        <section class="task-section">
+          <h3>Tasks</h3>
+          <table id="taskTable" class="task-table">
+            <thead><tr><th>Task</th><th><abbr title="Period">T</abbr></th><th><abbr title="Execution time">C</abbr></th><th><abbr title="Relative deadline">D</abbr></th><th>Priority</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p class="table-key">T period · C execution time · D deadline, in ticks</p>
+        </section>
       </aside>
     </div>
-    <footer class="viewer-footer"><span>Full recorded timeline · Side panels show the selected tick.</span><span>Local playback of C++ output · No simulation in the browser</span></footer>
+    <footer class="viewer-footer"><span>Keys: <kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> step · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> policy</span><span>Local playback of C++ output · No simulation in the browser</span></footer>
   </main>
+  <script src="runs.bundle.js"></script>
   <script src="app.js"></script>
   <script src="presentation.js"></script>
 </body>

@@ -1,17 +1,32 @@
 # B6 Scheduler Dashboard
 
 Open `dashboard/index.html` directly in a browser. No server, internet connection or installation is needed.
-On the welcome screen, choose **Choose / import runs** and select one or more JSON files from `runs/`.
-The menu at the top switches between imported recordings; **Import runs** adds more files.
+Every engine run in `runs/` is built in, so nothing needs to be imported:
+
+1. On the welcome screen, choose a scenario from the list.
+2. Choose the **Policy** (Fixed priority, RM or EDF). The selected policy is highlighted and the others are
+   dimmed; a policy that the scenario cannot use is crossed out, with the reason in its tooltip.
+3. Play the recording or step through it tick by tick.
+
+Where recordings exist, **Priority inheritance** (Off/On) and **Timer backend** (Sorted list/Min-heap) switch
+the same way. Switching keeps the selected tick, so you can compare outcomes directly; the summary under the
+title shows deadline misses and finished jobs for the selected run. The **Scenario** menu at the top
+changes scenario, and **Import runs** is locked: importing your own run files is planned for the paid B6 Professional
+plan, so the button describes that plan instead of opening a file picker (the import code and its
+validation remain, and the browser checks still exercise them). Keys: `Space` play/pause, `←`/`→` step, `1`/`2`/`3` choose the policy.
+
+The built-in runs live in `runs.bundle.js`, generated from `runs/` because a page opened from disk cannot read
+that folder. After regenerating the runs, run `node dashboard/bundle-runs.js`;
+`node --test dashboard/bundle.test.js` fails if the bundle is out of date.
 
 The dashboard plays back exported C++ results. It never runs the scheduler, changes settings in a recording,
-or recomputes engine metrics. To change the policy, timer backend or inheritance setting, generate a new
-run with the CLI and import it.
+or recomputes engine metrics. Choosing a policy, timer backend or inheritance setting opens the run that
+`b6_sim` recorded with exactly those settings; it does not simulate anything in the browser.
 
 ## Presenting a run
 
-- The heading names the scenario and explains its purpose in one sentence. The three badges show its
-  policy, timer backend and inheritance setting. Hover over the heading to see the original run ID.
+- The heading names the scenario and explains its purpose in one sentence. The buttons beside it show
+  the run's policy, inheritance and timer backend. Hover over the heading to see the original run ID.
 - The Gantt chart shows the entire recorded CPU timeline, with one lane per job. A bar is an execution
   interval; idle time has its own lane. Release lines, deadline lines and missed-deadline crosses refer
   to the full recording. A lime outline marks an inherited priority; `P` is the effective priority.
@@ -27,7 +42,7 @@ run with the CLI and import it.
   lane names stay pinned. Many-job recordings also scroll vertically inside the chart.
 - Switching between recordings with the same scenario ID preserves the selected tick and job where
   possible, making OFF/ON and RM/EDF comparisons easier.
-- The B6 button returns to the welcome screen. **Return to imported run** restores the view. Imported
+- The B6 button returns to the welcome screen. **Return to the open scenario** restores the view. Imported
   files stay in memory until the page is reloaded. Playback pauses when the page is hidden.
 
 The old job-state, task, final-outcome, event-log and metrics tables are intentionally absent from this

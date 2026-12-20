@@ -173,9 +173,17 @@
       : !row ? "No priority state recorded for this job at this tick."
       : row.effectivePriority > row.basePriority ? `Inherited from a waiter · base priority ${row.basePriority}`
       : `Base priority ${row.basePriority} · higher number runs first`;
-    const kept = ["Released at", "Deadline", "Waiting for", "Holds", "Deadline missed"];
-    fillMeta($("inspector"), pairs.filter(([key]) => kept.includes(key)));
-    for (const pair of $("inspector").children) pair.classList.toggle("alert", pair.firstChild.textContent === "Deadline missed" && row?.deadlineMissed === true);
+    // Each task's definition from the file; C is the sum of the script's RUN steps.
+    const selectedTask = current.jobs.find((j) => j.jobId === selectedJob)?.taskId;
+    $("taskTable").tBodies[0].replaceChildren(...current.tasks.map((task, i) => {
+      const tr = el("tr", undefined, task.taskId === selectedTask ? "selected" : undefined), name = el("td");
+      const swatch = el("i", undefined, "task-swatch");
+      swatch.style.background = palette[i % palette.length];
+      name.append(swatch, task.name);
+      const cpu = String(task.script ?? "").split("; ").filter((step) => step.startsWith("RUN ")).reduce((sum, step) => sum + Number(step.slice(4)), 0);
+      tr.append(name, el("td", task.periodTicks ? task.periodTicks : "once"), el("td", cpu), el("td", task.relativeDeadline), el("td", edf ? "—" : task.basePriority));
+      return tr;
+    }));
   }
   function renderTick() {
     const run = current, snap = snapshotAt(run, tick), rows = jobRowsAt(run, tick);
@@ -263,6 +271,136 @@
     $("welcome").hidden = true; $("view").hidden = false; $("runTools").hidden = false;
     $("returnToRun").hidden = false; document.body.classList.add("in-run");
   }
+  // ---- Scenarios and their recorded variants ----
+  // A scenario is every run with the same scenario ID and evidence type. Its variants differ only in
+  // policy, inheritance or timer backend. Choosing a variant never re-runs the scheduler: it opens the
+  // engine run that b6_sim recorded with exactly those settings.
+  const scenarioKey = (run) => `${run.run.scenarioId}|${run.run.evidenceType}`;
+  const variantKey = (run) => [scenarioKey(run), run.config.policy, run.config.timerBackend, run.config.inheritance, run.config.quantumTicks].join("|");
+  const usesResources = (run) => run.snapshots.some((s) => s.mutexes.length || s.semaphores.length);
+  const DIMS = {
+    policy: { values: ["fixed_priority", "rate_monotonic", "edf"], get: (run) => run.config.policy, label: (v) => policies[v] },
+    inheritance: { values: [false, true], get: (run) => run.config.inheritance, label: (v) => (v ? "On" : "Off") },
+    timerBackend: { values: ["sorted_list", "heap"], get: (run) => run.config.timerBackend, label: (v) => (v === "heap" ? "Min-heap" : "Sorted list") },
+  };
+  const scenarioRuns = (key) => runs.filter((r) => scenarioKey(r.data) === key);
+  // The run of the current scenario with dim = value that keeps as many other settings as possible.
+  function findVariant(dim, value) {
+    let best = null, bestScore = -1;
+    for (const r of scenarioRuns(scenarioKey(current))) {
+      if (DIMS[dim].get(r.data) !== value) continue;
+      const score = Object.keys(DIMS).filter((k) => k !== dim && DIMS[k].get(r.data) === DIMS[k].get(current)).length
+        + (r.data.config.quantumTicks === current.config.quantumTicks ? 0.5 : 0);
+      if (score >= bestScore) { best = r; bestScore = score; } // Ties go to the most recently added run.
+    }
+    return best;
+  }
+  function unavailableReason(dim, value) {
+    if (dim !== "policy" || value === "fixed_priority") return "No recorded run with this setting";
+    if (usesResources(current)) return "RM and EDF need a scenario without mutexes or semaphores";
+    if (current.config.inheritance) return "Priority inheritance works with fixed priority only";
+    return "No recorded run for this policy";
+  }
+  function fillNav(dim, nav) {
+    const active = DIMS[dim].get(current);
+    nav.replaceChildren(...DIMS[dim].values.map((value, i) => {
+      const button = el("button", DIMS[dim].label(value), `seg-btn${dim === "policy" ? ` policy-${value}` : ""}`);
+      const found = value === active ? true : Boolean(findVariant(dim, value));
+      button.type = "button";
+      button.setAttribute("aria-pressed", value === active);
+      button.dataset.value = String(value);
+      button.disabled = !found;
+      button.title = !found ? unavailableReason(dim, value) : dim === "policy" ? `Show this scenario under ${policies[value]} (key ${i + 1})` : "";
+      button.addEventListener("click", () => chooseVariant(dim, value));
+      return button;
+    }));
+  }
+  function updateControls() {
+    const runsHere = scenarioRuns(scenarioKey(current));
+    fillNav("policy", $("policyNav"));
+    for (const [dim, row, nav] of [["inheritance", "inheritanceRow", "inheritanceNav"], ["timerBackend", "timerRow", "timerNav"]]) {
+      $(row).hidden = new Set(runsHere.map((r) => DIMS[dim].get(r.data))).size < 2 && DIMS[dim].get(current) === DIMS[dim].values[0];
+      fillNav(dim, $(nav));
+    }
+  }
+  function chooseVariant(dim, value) {
+    if (!current || DIMS[dim].get(current) === value) return;
+    const found = findVariant(dim, value);
+    if (!found) return;
+    render(found.data);
+    const panel = document.querySelector(".timeline-panel");
+    panel.classList.remove("swap"); void panel.offsetWidth; panel.classList.add("swap");
+  }
+  // Default view of a scenario: fixed priority, inheritance off, min-heap, when recorded.
+  function openScenario(key) {
+    const list = scenarioRuns(key);
+    if (!list.length) return;
+    const score = (r) => (r.data.config.policy === "fixed_priority" ? 4 : 0) + (r.data.config.inheritance ? 0 : 2) + (r.data.config.timerBackend === "heap" ? 1 : 0);
+    render(list.reduce((best, r) => (score(r) > score(best) ? r : best)).data);
+    $("runTitle").focus();
+  }
+  function scenarioLabel(run) {
+    return titleFor(run) + (run.run.evidenceType === "design_fixture" ? " (sample)" : "");
+  }
+  function updateScenarioMenu() {
+    const seen = new Map();
+    for (const r of runs) if (!seen.has(scenarioKey(r.data))) seen.set(scenarioKey(r.data), r.data);
+    $("scenarioSelect").replaceChildren(...[...seen].map(([key, run]) => {
+      const option = el("option", scenarioLabel(run));
+      option.value = key; return option;
+    }));
+    if (current) $("scenarioSelect").value = scenarioKey(current);
+  }
+  function outcomeFor(run) {
+    const misses = run.jobs.filter((j) => j.deadlineMissed).length;
+    const done = run.jobs.filter((j) => j.completionTick !== null).length;
+    return [["Deadline misses", misses, misses ? "bad" : "good"], ["Jobs finished", `${done} of ${run.jobs.length}`, done < run.jobs.length ? "warn" : ""]];
+  }
+  function renderOutcome() {
+    $("outcome").replaceChildren(...outcomeFor(current).map(([label, value, tone]) => {
+      const item = el("div", undefined, tone ? `outcome-item ${tone}` : "outcome-item");
+      item.append(el("dt", label), el("dd", value));
+      return item;
+    }));
+  }
+  function addRun(name, data, builtIn) {
+    const at = runs.findIndex((r) => variantKey(r.data) === variantKey(data));
+    const entry = { name, data, builtIn };
+    if (at >= 0) runs[at] = entry; else runs.push(entry); // A newer import replaces the same recording.
+    return entry;
+  }
+  function buildScenarioList() {
+    const groups = new Map();
+    for (const r of runs) if (r.builtIn) {
+      const key = scenarioKey(r.data);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(r.data);
+    }
+    $("pickerCount").textContent = groups.size ? `${groups.size} built in` : "";
+    if (!groups.size) {
+      $("scenarioList").replaceChildren(el("li", "No built-in runs found. Import run files from the runs folder.", "empty"));
+      return;
+    }
+    $("scenarioList").replaceChildren(...[...groups].map(([key, list], i) => {
+      const first = list[0], item = el("li"), button = el("button", undefined, "scenario-card");
+      button.type = "button";
+      button.dataset.scenario = first.run.scenarioId;
+      const tags = el("span", undefined, "tags");
+      const policiesHere = DIMS.policy.values.filter((p) => list.some((r) => r.config.policy === p));
+      tags.append(el("span", policiesHere.map((p) => policies[p]).join(" · "), policiesHere.length > 1 ? "tag hot" : "tag"));
+      if (list.some((r) => r.config.inheritance)) tags.append(el("span", "Inheritance on/off", "tag hot"));
+      if (usesResources(first)) tags.append(el("span", first.snapshots.some((s) => s.mutexes.length) ? "Mutex" : "Semaphore", "tag"));
+      tags.append(el("span", `${first.config.horizonTicks} ticks`, "tag"));
+      const text = el("span", undefined, "card-text");
+      const summary = { priority_inversion: "A medium job delays a high one. Turn inheritance on and compare.",
+        rm_edf_compare: "Two periodic tasks at 97% load: compare fixed priority, RM and EDF." }[first.run.scenarioId] || descriptionFor(first);
+      text.append(el("strong", titleFor(first)), el("span", summary, "card-desc"), tags);
+      button.append(el("span", String(i + 1).padStart(2, "0"), "card-num"), text, el("span", "→", "card-go"));
+      button.addEventListener("click", () => openScenario(key));
+      item.append(button);
+      return item;
+    }));
+  }
   function render(run) {
     pause();
     const sameScenario = current?.run.scenarioId === run.run.scenarioId;
@@ -274,8 +412,6 @@
     $("runTitle").textContent = titleFor(run);
     $("runTitle").title = run.run.runId;
     $("runDescription").textContent = descriptionFor(run);
-    fillMeta($("runMeta"), [["Policy", policies[run.config.policy]], ["Timer", run.config.timerBackend === "heap" ? "Min-heap" : "Sorted list"], ["Inheritance", run.config.inheritance ? "ON" : "OFF"]]);
-    $("runMeta").lastChild.classList.toggle("enabled", run.config.inheritance);
     $("fixtureBanner").hidden = run.run.evidenceType !== "design_fixture";
     const notes = runNotes(run);
     $("runNotes").hidden = notes.length === 0;
@@ -285,6 +421,7 @@
     $("jobSelect").replaceChildren(...run.jobs.map((job) => { const option = el("option", jobLabel(run, job.jobId)); option.value = job.jobId; return option; }));
     $("jobSelect").disabled = !run.jobs.length;
     if (selectedJob !== null) $("jobSelect").value = selectedJob;
+    updateControls(); updateScenarioMenu(); renderOutcome();
     drawGantt(); renderTick();
   }
   $("play").addEventListener("click", () => frame === null ? play() : pause());
@@ -293,7 +430,19 @@
   $("reset").addEventListener("click", () => { pause(); goTo(0); });
   $("slider").addEventListener("input", (event) => { pause(); goTo(Number(event.target.value)); });
   $("jobSelect").addEventListener("change", (event) => selectJob(Number(event.target.value)));
-  $("runSelect").addEventListener("change", (event) => render(runs[Number(event.target.value)].data));
+  $("scenarioSelect").addEventListener("change", (event) => openScenario(event.target.value));
+  // Presentation keys. Form controls and buttons keep their own keyboard behaviour.
+  document.addEventListener("keydown", (event) => {
+    if (!current || $("view").hidden || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target.closest("input, select, textarea, button, [role=button]")) return;
+    const policy = { 1: "fixed_priority", 2: "rate_monotonic", 3: "edf" }[event.key];
+    if (policy) chooseVariant("policy", policy);
+    else if (event.key === " ") { event.preventDefault(); frame === null ? play() : pause(); }
+    else if (event.key === "ArrowLeft") { pause(); goTo(tick - 1); }
+    else if (event.key === "ArrowRight") { pause(); goTo(tick + 1); }
+    else return;
+    event.preventDefault();
+  });
   $("focusChart").addEventListener("click", () => {
     const focused = document.body.classList.toggle("focus-chart");
     $("focusChart").setAttribute("aria-pressed", focused);
@@ -305,12 +454,21 @@
     document.body.classList.remove("in-run"); $("importStart").focus();
   });
   $("returnToRun").addEventListener("click", () => { showViewer(); drawGantt(); $("runTitle").focus(); });
-  for (const id of ["importStart", "importMore"]) $(id).addEventListener("click", () => { pause(); $("file").click(); });
+  // shortcut: importing is locked behind the planned paid plans; the #file handler below stays for tests and that release.
+  for (const id of ["importStart", "importMore"]) $(id).addEventListener("click", () => { pause(); $("proDialog").showModal(); });
   document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
   new ResizeObserver(() => drawGantt()).observe($("gantt").parentElement);
+  const builtInProblems = [];
+  for (const { name, run } of typeof B6_BUILTIN_RUNS === "undefined" ? [] : B6_BUILTIN_RUNS) {
+    const errors = validateRun(run);
+    if (errors.length) builtInProblems.push(`Built-in ${name} rejected:\n  • ${errors.slice(0, 5).join("\n  • ")}`);
+    else addRun(name, run, true);
+  }
+  $("errors").textContent = builtInProblems.join("\n\n");
+  buildScenarioList();
   $("file").addEventListener("change", async (event) => {
     const problems = [], files = Array.from(event.target.files);
-    let lastAdded = -1;
+    let lastAdded = null;
     for (const id of ["importStart", "importMore"]) $(id).disabled = true;
     try {
       for (const file of files) {
@@ -318,18 +476,11 @@
         try {
           const { data, errors } = parseRun(await file.text());
           if (errors.length) { problems.push(`${file.name} rejected:\n  • ${errors.slice(0, 10).join("\n  • ")}${errors.length > 10 ? `\n  • …and ${errors.length - 10} more` : ""}`); continue; }
-          runs.push({ name: file.name, data }); lastAdded = runs.length - 1;
+          lastAdded = addRun(file.name, data, false);
         } catch (error) { problems.push(`${file.name}: could not read this file (${error.message}).`); }
       }
       $("errors").textContent = problems.join("\n\n");
-      if (lastAdded >= 0) {
-        $("runSelect").replaceChildren(...runs.map(({ name, data }, index) => {
-          const option = el("option", `${titleFor(data)} · ${policies[data.config.policy]} · ${data.config.timerBackend === "heap" ? "Heap" : "List"} · PI ${data.config.inheritance ? "ON" : "OFF"}${data.run.evidenceType === "design_fixture" ? " (sample)" : ""}`);
-          option.value = index; option.title = `${data.run.runId} · ${name}`; return option;
-        }));
-        $("runSelect").disabled = false; $("runSelect").value = lastAdded;
-        render(runs[lastAdded].data); $("runTitle").focus();
-      }
+      if (lastAdded) { render(lastAdded.data); $("runTitle").focus(); }
     } finally {
       event.target.value = ""; // Permit re-importing the same file after an edit.
       for (const id of ["importStart", "importMore"]) $(id).disabled = false;
